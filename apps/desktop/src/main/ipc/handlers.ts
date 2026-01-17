@@ -40,6 +40,8 @@ import {
   setSelectedModel,
   getOllamaConfig,
   setOllamaConfig,
+  getLMStudioConfig,
+  setLMStudioConfig,
 } from '../store/appSettings';
 import { getDesktopConfig } from '../config';
 import {
@@ -57,6 +59,7 @@ import type {
   TaskStatus,
   SelectedModel,
   OllamaConfig,
+  LMStudioConfig,
 } from '@accomplish/shared';
 import { DEFAULT_PROVIDERS } from '@accomplish/shared';
 import {
@@ -78,6 +81,12 @@ const ALLOWED_API_KEY_PROVIDERS = new Set(['anthropic', 'openai', 'google', 'xai
 const API_KEY_VALIDATION_TIMEOUT_MS = 15000;
 
 interface OllamaModel {
+  id: string;
+  displayName: string;
+  size: number;
+}
+
+interface LMStudioModel {
   id: string;
   displayName: string;
   size: number;
@@ -995,6 +1004,95 @@ export function registerIPCHandlers(): void {
     }
     setOllamaConfig(config);
     console.log('[Ollama] Config saved:', config);
+  });
+
+  // LM Studio: Test connection and get models
+  handle('lmstudio:test-connection', async (_event: IpcMainInvokeEvent, url: string) => {
+    const sanitizedUrl = sanitizeString(url, 'lmstudioUrl', 256);
+
+    // Validate URL format and protocol
+    try {
+      const parsed = new URL(sanitizedUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { success: false, error: 'Only http and https URLs are allowed' };
+      }
+    } catch {
+      return { success: false, error: 'Invalid URL format' };
+    }
+
+    try {
+      // LM Studio uses OpenAI-compatible API at /v1/models
+      const response = await fetchWithTimeout(
+        `${sanitizedUrl}/v1/models`,
+        { method: 'GET' },
+        API_KEY_VALIDATION_TIMEOUT_MS
+      );
+
+      if (!response.ok) {
+        throw new Error(`LM Studio returned status ${response.status}`);
+      }
+
+      const data = await response.json() as { data?: Array<{ id: string; owned_by?: string }> };
+      const models: LMStudioModel[] = (data.data || []).map((m) => ({
+        id: m.id,
+        displayName: m.id,
+        size: 0, // LM Studio doesn't provide size in the models endpoint
+      }));
+
+      console.log(`[LM Studio] Connection successful, found ${models.length} models`);
+      return { success: true, models };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Connection failed';
+      console.warn('[LM Studio] Connection failed:', message);
+
+      if (error instanceof Error && error.name === 'AbortError') {
+        return { success: false, error: 'Connection timed out. Make sure LM Studio is running.' };
+      }
+      return { success: false, error: `Cannot connect to LM Studio: ${message}` };
+    }
+  });
+
+  // LM Studio: Get stored config
+  handle('lmstudio:get-config', async (_event: IpcMainInvokeEvent) => {
+    return getLMStudioConfig();
+  });
+
+  // LM Studio: Set config
+  handle('lmstudio:set-config', async (_event: IpcMainInvokeEvent, config: LMStudioConfig | null) => {
+    if (config !== null) {
+      if (typeof config.baseUrl !== 'string' || typeof config.enabled !== 'boolean') {
+        throw new Error('Invalid LM Studio configuration');
+      }
+      // Validate URL format and protocol
+      try {
+        const parsed = new URL(config.baseUrl);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throw new Error('Only http and https URLs are allowed');
+        }
+      } catch (e) {
+        if (e instanceof Error && e.message.includes('http')) {
+          throw e; // Re-throw our protocol error
+        }
+        throw new Error('Invalid base URL format');
+      }
+      // Validate optional lastValidated if present
+      if (config.lastValidated !== undefined && typeof config.lastValidated !== 'number') {
+        throw new Error('Invalid LM Studio configuration');
+      }
+      // Validate optional models array if present
+      if (config.models !== undefined) {
+        if (!Array.isArray(config.models)) {
+          throw new Error('Invalid LM Studio configuration: models must be an array');
+        }
+        for (const model of config.models) {
+          if (typeof model.id !== 'string' || typeof model.displayName !== 'string' || typeof model.size !== 'number') {
+            throw new Error('Invalid LM Studio configuration: invalid model format');
+          }
+        }
+      }
+    }
+    setLMStudioConfig(config);
+    console.log('[LM Studio] Config saved:', config);
   });
 
   // API Keys: Get all API keys (with masked values)

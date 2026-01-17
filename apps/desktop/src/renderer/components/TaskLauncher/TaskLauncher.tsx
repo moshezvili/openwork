@@ -61,9 +61,9 @@ export default function TaskLauncher() {
         // Start task with search query as prompt
         const hasKey = await accomplish.hasAnyApiKey();
         const selectedModel = await accomplish.getSelectedModel();
-        const hasOllamaConfigured = selectedModel?.provider === 'ollama';
+        const hasLocalModelConfigured = selectedModel?.provider === 'ollama' || selectedModel?.provider === 'lmstudio';
 
-        if (!hasKey && !hasOllamaConfigured) {
+        if (!hasKey && !hasLocalModelConfigured) {
           closeLauncher();
           navigate('/');
           return;

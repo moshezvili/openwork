@@ -2,7 +2,7 @@ import { app } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { PERMISSION_API_PORT } from '../permission-api';
-import { getOllamaConfig } from '../store/appSettings';
+import { getOllamaConfig, getLMStudioConfig } from '../store/appSettings';
 
 /**
  * Agent name used by Accomplish
@@ -343,7 +343,7 @@ interface OllamaProviderModelConfig {
   tools?: boolean;
 }
 
-interface OllamaProviderConfig {
+interface LocalProviderConfig {
   npm: string;
   name: string;
   options: {
@@ -360,7 +360,7 @@ interface OpenCodeConfig {
   permission?: string | Record<string, string | Record<string, string>>;
   agent?: Record<string, AgentConfig>;
   mcp?: Record<string, McpServerConfig>;
-  provider?: Record<string, OllamaProviderConfig>;
+  provider?: Record<string, LocalProviderConfig>;
 }
 
 /**
@@ -386,15 +386,23 @@ export async function generateOpenCodeConfig(): Promise<string> {
   // Build file-permission MCP server command
   const filePermissionServerPath = path.join(skillsPath, 'file-permission', 'src', 'index.ts');
 
-  // Enable providers - add ollama if configured
+  // Enable providers - add local providers if configured
   const ollamaConfig = getOllamaConfig();
+  const lmstudioConfig = getLMStudioConfig();
   const baseProviders = ['anthropic', 'openai', 'google', 'xai'];
-  const enabledProviders = ollamaConfig?.enabled
-    ? [...baseProviders, 'ollama']
-    : baseProviders;
+  const enabledProviders = [...baseProviders];
+  
+  if (ollamaConfig?.enabled) {
+    enabledProviders.push('ollama');
+  }
+  if (lmstudioConfig?.enabled) {
+    enabledProviders.push('lmstudio');
+  }
+
+  // Build local provider configurations
+  const providerConfig: Record<string, LocalProviderConfig> = {};
 
   // Build Ollama provider configuration if enabled
-  let providerConfig: Record<string, OllamaProviderConfig> | undefined;
   if (ollamaConfig?.enabled && ollamaConfig.models && ollamaConfig.models.length > 0) {
     const ollamaModels: Record<string, OllamaProviderModelConfig> = {};
     for (const model of ollamaConfig.models) {
@@ -404,18 +412,38 @@ export async function generateOpenCodeConfig(): Promise<string> {
       };
     }
 
-    providerConfig = {
-      ollama: {
-        npm: '@ai-sdk/openai-compatible',
-        name: 'Ollama (local)',
-        options: {
-          baseURL: `${ollamaConfig.baseUrl}/v1`,  // OpenAI-compatible endpoint
-        },
-        models: ollamaModels,
+    providerConfig.ollama = {
+      npm: '@ai-sdk/openai-compatible',
+      name: 'Ollama (local)',
+      options: {
+        baseURL: `${ollamaConfig.baseUrl}/v1`,  // OpenAI-compatible endpoint
       },
+      models: ollamaModels,
     };
 
     console.log('[OpenCode Config] Ollama provider configured with models:', Object.keys(ollamaModels));
+  }
+
+  // Build LM Studio provider configuration if enabled
+  if (lmstudioConfig?.enabled && lmstudioConfig.models && lmstudioConfig.models.length > 0) {
+    const lmstudioModels: Record<string, OllamaProviderModelConfig> = {};
+    for (const model of lmstudioConfig.models) {
+      lmstudioModels[model.id] = {
+        name: model.displayName,
+        tools: true,  // Enable tool calling for all models
+      };
+    }
+
+    providerConfig.lmstudio = {
+      npm: '@ai-sdk/openai-compatible',
+      name: 'LM Studio (local)',
+      options: {
+        baseURL: `${lmstudioConfig.baseUrl}/v1`,  // LM Studio uses OpenAI-compatible endpoint
+      },
+      models: lmstudioModels,
+    };
+
+    console.log('[OpenCode Config] LM Studio provider configured with models:', Object.keys(lmstudioModels));
   }
 
   const config: OpenCodeConfig = {
@@ -427,7 +455,7 @@ export async function generateOpenCodeConfig(): Promise<string> {
     // AskUserQuestion for user confirmations, which shows in the UI as an interactive modal.
     // CLI-level permission prompts don't show in the UI and would block task execution.
     permission: 'allow',
-    provider: providerConfig,
+    provider: Object.keys(providerConfig).length > 0 ? providerConfig : undefined,
     agent: {
       [ACCOMPLISH_AGENT_NAME]: {
         description: 'Browser automation assistant using dev-browser',

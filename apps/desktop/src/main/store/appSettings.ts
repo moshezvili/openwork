@@ -1,5 +1,5 @@
 import Store from 'electron-store';
-import type { SelectedModel, OllamaConfig } from '@accomplish/shared';
+import type { SelectedModel, OllamaConfig, LMStudioConfig } from '@accomplish/shared';
 
 /**
  * App settings schema
@@ -13,6 +13,8 @@ interface AppSettingsSchema {
   selectedModel: SelectedModel | null;
   /** Ollama server configuration */
   ollamaConfig: OllamaConfig | null;
+  /** LM Studio server configuration */
+  lmstudioConfig: LMStudioConfig | null;
 }
 
 const appSettingsStore = new Store<AppSettingsSchema>({
@@ -25,6 +27,7 @@ const appSettingsStore = new Store<AppSettingsSchema>({
       model: 'anthropic/claude-opus-4-5',
     },
     ollamaConfig: null,
+    lmstudioConfig: null,
   },
 });
 
@@ -85,6 +88,20 @@ export function setOllamaConfig(config: OllamaConfig | null): void {
 }
 
 /**
+ * Get LM Studio configuration
+ */
+export function getLMStudioConfig(): LMStudioConfig | null {
+  return appSettingsStore.get('lmstudioConfig');
+}
+
+/**
+ * Set LM Studio configuration
+ */
+export function setLMStudioConfig(config: LMStudioConfig | null): void {
+  appSettingsStore.set('lmstudioConfig', config);
+}
+
+/**
  * Get all app settings
  */
 export function getAppSettings(): AppSettingsSchema {
@@ -93,6 +110,7 @@ export function getAppSettings(): AppSettingsSchema {
     onboardingComplete: appSettingsStore.get('onboardingComplete'),
     selectedModel: appSettingsStore.get('selectedModel'),
     ollamaConfig: appSettingsStore.get('ollamaConfig'),
+    lmstudioConfig: appSettingsStore.get('lmstudioConfig'),
   };
 }
 

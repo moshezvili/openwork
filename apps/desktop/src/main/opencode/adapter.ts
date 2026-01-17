@@ -385,6 +385,12 @@ export class OpenCodeAdapter extends EventEmitter<OpenCodeAdapterEvents> {
       console.log('[OpenCode CLI] Using Ollama host:', selectedModel.baseUrl);
     }
 
+    // Set LM Studio base URL if configured (used by OpenCode's openai-compatible provider)
+    if (selectedModel?.provider === 'lmstudio' && selectedModel.baseUrl) {
+      env.LMSTUDIO_BASE_URL = selectedModel.baseUrl;
+      console.log('[OpenCode CLI] Using LM Studio base URL:', selectedModel.baseUrl);
+    }
+
     // Log config environment variable
     console.log('[OpenCode CLI] OPENCODE_CONFIG in env:', process.env.OPENCODE_CONFIG);
     if (process.env.OPENCODE_CONFIG) {

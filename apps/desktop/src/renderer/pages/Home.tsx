@@ -116,12 +116,12 @@ export default function HomePage() {
   const handleSubmit = async () => {
     if (!prompt.trim() || isLoading) return;
 
-    // Check if user has any API key (Anthropic, OpenAI, Google, etc.) or Ollama configured before sending
+    // Check if user has any API key (Anthropic, OpenAI, Google, etc.) or local model configured before sending
     const hasKey = await accomplish.hasAnyApiKey();
     const selectedModel = await accomplish.getSelectedModel();
-    const hasOllamaConfigured = selectedModel?.provider === 'ollama';
+    const hasLocalModelConfigured = selectedModel?.provider === 'ollama' || selectedModel?.provider === 'lmstudio';
 
-    if (!hasKey && !hasOllamaConfigured) {
+    if (!hasKey && !hasLocalModelConfigured) {
       setShowSettingsDialog(true);
       return;
     }

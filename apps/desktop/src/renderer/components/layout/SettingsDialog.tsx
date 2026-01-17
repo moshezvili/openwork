@@ -45,6 +45,7 @@ export default function SettingsDialog({ open, onOpenChange, onApiKeySaved }: Se
   const [loadingModel, setLoadingModel] = useState(true);
   const [modelStatusMessage, setModelStatusMessage] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'cloud' | 'local'>('cloud');
+  const [localProvider, setLocalProvider] = useState<'ollama' | 'lmstudio'>('ollama');
   const [ollamaUrl, setOllamaUrl] = useState('http://localhost:11434');
   const [ollamaModels, setOllamaModels] = useState<Array<{ id: string; displayName: string; size: number }>>([]);
   const [ollamaConnected, setOllamaConnected] = useState(false);
@@ -52,6 +53,13 @@ export default function SettingsDialog({ open, onOpenChange, onApiKeySaved }: Se
   const [testingOllama, setTestingOllama] = useState(false);
   const [selectedOllamaModel, setSelectedOllamaModel] = useState<string>('');
   const [savingOllama, setSavingOllama] = useState(false);
+  const [lmstudioUrl, setLmstudioUrl] = useState('http://localhost:1234');
+  const [lmstudioModels, setLmstudioModels] = useState<Array<{ id: string; displayName: string; size: number }>>([]);
+  const [lmstudioConnected, setLmstudioConnected] = useState(false);
+  const [lmstudioError, setLmstudioError] = useState<string | null>(null);
+  const [testingLmstudio, setTestingLmstudio] = useState(false);
+  const [selectedLmstudioModel, setSelectedLmstudioModel] = useState<string>('');
+  const [savingLmstudio, setSavingLmstudio] = useState(false);
   const [keyToDelete, setKeyToDelete] = useState<string | null>(null);
 
   useEffect(() => {
@@ -120,11 +128,31 @@ export default function SettingsDialog({ open, onOpenChange, onApiKeySaved }: Se
       }
     };
 
+    const fetchLMStudioConfig = async () => {
+      try {
+        const config = await accomplish.getLMStudioConfig();
+        if (config) {
+          setLmstudioUrl(config.baseUrl);
+          // Auto-test connection if previously configured
+          if (config.enabled) {
+            const result = await accomplish.testLMStudioConnection(config.baseUrl);
+            if (result.success && result.models) {
+              setLmstudioConnected(true);
+              setLmstudioModels(result.models);
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Failed to fetch LM Studio config:', err);
+      }
+    };
+
     fetchKeys();
     fetchDebugSetting();
     fetchVersion();
     fetchSelectedModel();
     fetchOllamaConfig();
+    fetchLMStudioConfig();
   }, [open]);
 
   const handleDebugToggle = async () => {
@@ -278,6 +306,65 @@ export default function SettingsDialog({ open, onOpenChange, onApiKeySaved }: Se
     }
   };
 
+  const handleTestLmstudio = async () => {
+    const accomplish = getAccomplish();
+    setTestingLmstudio(true);
+    setLmstudioError(null);
+    setLmstudioConnected(false);
+    setLmstudioModels([]);
+
+    try {
+      const result = await accomplish.testLMStudioConnection(lmstudioUrl);
+      if (result.success && result.models) {
+        setLmstudioConnected(true);
+        setLmstudioModels(result.models);
+        if (result.models.length > 0) {
+          setSelectedLmstudioModel(result.models[0].id);
+        }
+      } else {
+        setLmstudioError(result.error || 'Connection failed');
+      }
+    } catch (err) {
+      setLmstudioError(err instanceof Error ? err.message : 'Connection failed');
+    } finally {
+      setTestingLmstudio(false);
+    }
+  };
+
+  const handleSaveLmstudio = async () => {
+    const accomplish = getAccomplish();
+    setSavingLmstudio(true);
+
+    try {
+      // Save the LM Studio config
+      await accomplish.setLMStudioConfig({
+        baseUrl: lmstudioUrl,
+        enabled: true,
+        lastValidated: Date.now(),
+        models: lmstudioModels,  // Include discovered models
+      });
+
+      // Set as selected model
+      await accomplish.setSelectedModel({
+        provider: 'lmstudio',
+        model: `lmstudio/${selectedLmstudioModel}`,
+        baseUrl: lmstudioUrl,
+      });
+
+      setSelectedModel({
+        provider: 'lmstudio',
+        model: `lmstudio/${selectedLmstudioModel}`,
+        baseUrl: lmstudioUrl,
+      });
+
+      setModelStatusMessage(`Model updated to ${selectedLmstudioModel}`);
+    } catch (err) {
+      setLmstudioError(err instanceof Error ? err.message : 'Failed to save');
+    } finally {
+      setSavingLmstudio(false);
+    }
+  };
+
   const formatBytes = (bytes: number): string => {
     const gb = bytes / (1024 * 1024 * 1024);
     return `${gb.toFixed(1)} GB`;
@@ -329,7 +416,7 @@ export default function SettingsDialog({ open, onOpenChange, onApiKeySaved }: Se
                   ) : (
                     <select
                       data-testid="settings-model-select"
-                      value={selectedModel?.provider !== 'ollama' ? selectedModel?.model || '' : ''}
+                      value={selectedModel?.provider !== 'ollama' && selectedModel?.provider !== 'lmstudio' ? selectedModel?.model || '' : ''}
                       onChange={(e) => handleModelChange(e.target.value)}
                       className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                     >
@@ -355,7 +442,7 @@ export default function SettingsDialog({ open, onOpenChange, onApiKeySaved }: Se
                   {modelStatusMessage && (
                     <p className="mt-3 text-sm text-success">{modelStatusMessage}</p>
                   )}
-                  {selectedModel && selectedModel.provider !== 'ollama' && !savedKeys.some((k) => k.provider === selectedModel.provider) && (
+                  {selectedModel && selectedModel.provider !== 'ollama' && selectedModel.provider !== 'lmstudio' && !savedKeys.some((k) => k.provider === selectedModel.provider) && (
                     <p className="mt-3 text-sm text-warning">
                       No API key configured for {DEFAULT_PROVIDERS.find((p) => p.id === selectedModel.provider)?.name}. Add one below.
                     </p>
@@ -364,110 +451,243 @@ export default function SettingsDialog({ open, onOpenChange, onApiKeySaved }: Se
               ) : (
                 <>
                   <p className="mb-4 text-sm text-muted-foreground leading-relaxed">
-                    Connect to a local Ollama server to use models running on your machine.
+                    Connect to a local inference server to use models running on your machine.
                   </p>
 
-                  {/* Ollama URL Input */}
-                  <div className="mb-4">
-                    <label className="mb-2 block text-sm font-medium text-foreground">
-                      Ollama Server URL
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={ollamaUrl}
-                        onChange={(e) => {
-                          setOllamaUrl(e.target.value);
-                          setOllamaConnected(false);
-                          setOllamaModels([]);
-                        }}
-                        placeholder="http://localhost:11434"
-                        className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
-                      />
-                      <button
-                        onClick={handleTestOllama}
-                        disabled={testingOllama}
-                        className="rounded-md bg-muted px-4 py-2 text-sm font-medium hover:bg-muted/80 disabled:opacity-50"
-                      >
-                        {testingOllama ? 'Testing...' : 'Test'}
-                      </button>
-                    </div>
+                  {/* Local Provider Selection */}
+                  <div className="mb-4 flex gap-2">
+                    <button
+                      onClick={() => setLocalProvider('ollama')}
+                      className={`flex-1 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                        localProvider === 'ollama'
+                          ? 'bg-muted text-foreground border border-primary'
+                          : 'bg-background text-muted-foreground border border-border hover:border-ring'
+                      }`}
+                    >
+                      Ollama
+                    </button>
+                    <button
+                      onClick={() => setLocalProvider('lmstudio')}
+                      className={`flex-1 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                        localProvider === 'lmstudio'
+                          ? 'bg-muted text-foreground border border-primary'
+                          : 'bg-background text-muted-foreground border border-border hover:border-ring'
+                      }`}
+                    >
+                      LM Studio
+                    </button>
                   </div>
 
-                  {/* Connection Status */}
-                  {ollamaConnected && (
-                    <div className="mb-4 flex items-center gap-2 text-sm text-success">
-                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                      </svg>
-                      Connected - {ollamaModels.length} model{ollamaModels.length !== 1 ? 's' : ''} available
-                    </div>
-                  )}
+                  {localProvider === 'ollama' ? (
+                    <>
+                      {/* Ollama URL Input */}
+                      <div className="mb-4">
+                        <label className="mb-2 block text-sm font-medium text-foreground">
+                          Ollama Server URL
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={ollamaUrl}
+                            onChange={(e) => {
+                              setOllamaUrl(e.target.value);
+                              setOllamaConnected(false);
+                              setOllamaModels([]);
+                            }}
+                            placeholder="http://localhost:11434"
+                            className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
+                          />
+                          <button
+                            onClick={handleTestOllama}
+                            disabled={testingOllama}
+                            className="rounded-md bg-muted px-4 py-2 text-sm font-medium hover:bg-muted/80 disabled:opacity-50"
+                          >
+                            {testingOllama ? 'Testing...' : 'Test'}
+                          </button>
+                        </div>
+                      </div>
 
-                  {ollamaError && (
-                    <div className="mb-4 flex items-center gap-2 text-sm text-destructive">
-                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                      </svg>
-                      {ollamaError}
-                    </div>
-                  )}
+                      {/* Connection Status */}
+                      {ollamaConnected && (
+                        <div className="mb-4 flex items-center gap-2 text-sm text-success">
+                          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                          </svg>
+                          Connected - {ollamaModels.length} model{ollamaModels.length !== 1 ? 's' : ''} available
+                        </div>
+                      )}
 
-                  {/* Model Selection (only show when connected) */}
-                  {ollamaConnected && ollamaModels.length > 0 && (
-                    <div className="mb-4">
-                      <label className="mb-2 block text-sm font-medium text-foreground">
-                        Select Model
-                      </label>
-                      <select
-                        value={selectedOllamaModel}
-                        onChange={(e) => setSelectedOllamaModel(e.target.value)}
-                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                      >
-                        {ollamaModels.map((model) => (
-                          <option key={model.id} value={model.id}>
-                            {model.displayName} ({formatBytes(model.size)})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                      {ollamaError && (
+                        <div className="mb-4 flex items-center gap-2 text-sm text-destructive">
+                          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                          </svg>
+                          {ollamaError}
+                        </div>
+                      )}
 
-                  {/* Save Button */}
-                  {ollamaConnected && selectedOllamaModel && (
-                    <button
-                      onClick={handleSaveOllama}
-                      disabled={savingOllama}
-                      className="w-full rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                    >
-                      {savingOllama ? 'Saving...' : 'Use This Model'}
-                    </button>
-                  )}
+                      {/* Model Selection (only show when connected) */}
+                      {ollamaConnected && ollamaModels.length > 0 && (
+                        <div className="mb-4">
+                          <label className="mb-2 block text-sm font-medium text-foreground">
+                            Select Model
+                          </label>
+                          <select
+                            value={selectedOllamaModel}
+                            onChange={(e) => setSelectedOllamaModel(e.target.value)}
+                            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                          >
+                            {ollamaModels.map((model) => (
+                              <option key={model.id} value={model.id}>
+                                {model.displayName} ({formatBytes(model.size)})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
 
-                  {/* Help text when not connected */}
-                  {!ollamaConnected && !ollamaError && (
-                    <p className="text-sm text-muted-foreground">
-                      Make sure{' '}
-                      <a
-                        href="https://ollama.ai"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-primary hover:underline"
-                      >
-                        Ollama
-                      </a>{' '}
-                      is installed and running, then click Test to connect.
-                    </p>
-                  )}
+                      {/* Save Button */}
+                      {ollamaConnected && selectedOllamaModel && (
+                        <button
+                          onClick={handleSaveOllama}
+                          disabled={savingOllama}
+                          className="w-full rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                        >
+                          {savingOllama ? 'Saving...' : 'Use This Model'}
+                        </button>
+                      )}
 
-                  {/* Current Ollama selection indicator */}
-                  {selectedModel?.provider === 'ollama' && (
-                    <div className="mt-4 rounded-lg bg-muted p-3">
-                      <p className="text-sm text-foreground">
-                        <span className="font-medium">Currently using:</span>{' '}
-                        {selectedModel.model.replace('ollama/', '')}
-                      </p>
-                    </div>
+                      {/* Help text when not connected */}
+                      {!ollamaConnected && !ollamaError && (
+                        <p className="text-sm text-muted-foreground">
+                          Make sure{' '}
+                          <a
+                            href="https://ollama.ai"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-primary hover:underline"
+                          >
+                            Ollama
+                          </a>{' '}
+                          is installed and running, then click Test to connect.
+                        </p>
+                      )}
+
+                      {/* Current Ollama selection indicator */}
+                      {selectedModel?.provider === 'ollama' && (
+                        <div className="mt-4 rounded-lg bg-muted p-3">
+                          <p className="text-sm text-foreground">
+                            <span className="font-medium">Currently using:</span>{' '}
+                            {selectedModel.model.replace('ollama/', '')}
+                          </p>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {/* LM Studio URL Input */}
+                      <div className="mb-4">
+                        <label className="mb-2 block text-sm font-medium text-foreground">
+                          LM Studio Server URL
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={lmstudioUrl}
+                            onChange={(e) => {
+                              setLmstudioUrl(e.target.value);
+                              setLmstudioConnected(false);
+                              setLmstudioModels([]);
+                            }}
+                            placeholder="http://localhost:1234"
+                            className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
+                          />
+                          <button
+                            onClick={handleTestLmstudio}
+                            disabled={testingLmstudio}
+                            className="rounded-md bg-muted px-4 py-2 text-sm font-medium hover:bg-muted/80 disabled:opacity-50"
+                          >
+                            {testingLmstudio ? 'Testing...' : 'Test'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Connection Status */}
+                      {lmstudioConnected && (
+                        <div className="mb-4 flex items-center gap-2 text-sm text-success">
+                          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                          </svg>
+                          Connected - {lmstudioModels.length} model{lmstudioModels.length !== 1 ? 's' : ''} available
+                        </div>
+                      )}
+
+                      {lmstudioError && (
+                        <div className="mb-4 flex items-center gap-2 text-sm text-destructive">
+                          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                          </svg>
+                          {lmstudioError}
+                        </div>
+                      )}
+
+                      {/* Model Selection (only show when connected) */}
+                      {lmstudioConnected && lmstudioModels.length > 0 && (
+                        <div className="mb-4">
+                          <label className="mb-2 block text-sm font-medium text-foreground">
+                            Select Model
+                          </label>
+                          <select
+                            value={selectedLmstudioModel}
+                            onChange={(e) => setSelectedLmstudioModel(e.target.value)}
+                            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                          >
+                            {lmstudioModels.map((model) => (
+                              <option key={model.id} value={model.id}>
+                                {model.displayName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {/* Save Button */}
+                      {lmstudioConnected && selectedLmstudioModel && (
+                        <button
+                          onClick={handleSaveLmstudio}
+                          disabled={savingLmstudio}
+                          className="w-full rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                        >
+                          {savingLmstudio ? 'Saving...' : 'Use This Model'}
+                        </button>
+                      )}
+
+                      {/* Help text when not connected */}
+                      {!lmstudioConnected && !lmstudioError && (
+                        <p className="text-sm text-muted-foreground">
+                          Make sure{' '}
+                          <a
+                            href="https://lmstudio.ai"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-primary hover:underline"
+                          >
+                            LM Studio
+                          </a>{' '}
+                          is installed and the local server is running, then click Test to connect.
+                        </p>
+                      )}
+
+                      {/* Current LM Studio selection indicator */}
+                      {selectedModel?.provider === 'lmstudio' && (
+                        <div className="mt-4 rounded-lg bg-muted p-3">
+                          <p className="text-sm text-foreground">
+                            <span className="font-medium">Currently using:</span>{' '}
+                            {selectedModel.model.replace('lmstudio/', '')}
+                          </p>
+                        </div>
+                      )}
+                    </>
                   )}
                 </>
               )}

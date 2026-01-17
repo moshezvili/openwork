@@ -2,7 +2,7 @@
  * Provider and model configuration types for multi-provider support
  */
 
-export type ProviderType = 'anthropic' | 'openai' | 'google' | 'xai' | 'ollama' | 'custom';
+export type ProviderType = 'anthropic' | 'openai' | 'google' | 'xai' | 'ollama' | 'lmstudio' | 'custom';
 
 export interface ProviderConfig {
   id: ProviderType;
@@ -26,11 +26,21 @@ export interface ModelConfig {
 export interface SelectedModel {
   provider: ProviderType;
   model: string; // Full ID: "anthropic/claude-sonnet-4-5"
-  baseUrl?: string;  // For Ollama: the server URL
+  baseUrl?: string;  // For Ollama/LM Studio: the server URL
+}
+
+/**
+ * Local model info from API (used by Ollama and LM Studio)
+ */
+export interface LocalModelInfo {
+  id: string;        // e.g., "qwen3:latest" or "lmstudio-community/Meta-Llama-3-8B-Instruct-GGUF"
+  displayName: string;
+  size: number;
 }
 
 /**
  * Ollama model info from API
+ * @deprecated Use LocalModelInfo instead
  */
 export interface OllamaModelInfo {
   id: string;        // e.g., "qwen3:latest"
@@ -46,6 +56,16 @@ export interface OllamaConfig {
   enabled: boolean;
   lastValidated?: number;
   models?: OllamaModelInfo[];  // Discovered models from Ollama API
+}
+
+/**
+ * LM Studio server configuration
+ */
+export interface LMStudioConfig {
+  baseUrl: string;
+  enabled: boolean;
+  lastValidated?: number;
+  models?: LocalModelInfo[];  // Discovered models from LM Studio API
 }
 
 /**
